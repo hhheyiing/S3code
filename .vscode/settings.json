@@ -1,0 +1,12 @@
+{
+    "idf.currentSetup": "G:\\future\\ESP32\\v5.2.7\\esp-idf",
+    "idf.portWin": "COM9",
+    "idf.openOcdConfigs": [
+        "board/esp32s3-builtin.cfg"
+    ],
+
+    "platformio-ide.useBuiltinPython": true,
+    "platformio-ide.useBuiltinPIOCore": true,
+    "platformio-ide.useDevelopmentPIOCore": false,
+    "platformio-ide.customPATH": null
+}

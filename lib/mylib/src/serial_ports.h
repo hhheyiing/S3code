@@ -1,0 +1,20 @@
+#ifndef SERIAL_PORTS_H
+#define SERIAL_PORTS_H
+
+#include <Arduino.h>
+
+#define DEBUG_SERIAL Serial
+#define CLIMBER_SERIAL Serial1
+#define GANZI485_SERIAL Serial2
+
+constexpr uint32_t DEBUG_BAUD_RATE = 115200;
+
+constexpr uint32_t CLIMBER_BAUD_RATE = 115200;
+constexpr int CLIMBER_RX_PIN = 18;
+constexpr int CLIMBER_TX_PIN = 17;
+
+constexpr uint32_t GANZI485_BAUD_RATE = 38400;
+constexpr int GANZI485_RX_PIN = 16;
+constexpr int GANZI485_TX_PIN = 15;
+
+#endif
