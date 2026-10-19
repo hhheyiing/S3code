@@ -18,6 +18,15 @@ struct NetworkCommandMessage {
   char json[NETWORK_COMMAND_CAPACITY];
 };
 
+constexpr size_t GANZI_COUNT = 2;
+struct GanziStatusSnapshot {
+  bool connected;
+  float distance;
+  bool distanceValid;
+  uint8_t errorCode;
+  bool errorCodeValid;
+};
+
 struct NetworkStatusSnapshot {
   int pwm;
   int pwmMax;
@@ -32,11 +41,7 @@ struct NetworkStatusSnapshot {
   char climberFault[32];
   int64_t pulseCount;
   int64_t pulseSpeed;
-  bool ganziConnected;
-  float ganziDistance;
-  bool ganziDistanceValid;
-  uint8_t ganziErrorCode;
-  bool ganziErrorCodeValid;
+  GanziStatusSnapshot ganzi[GANZI_COUNT];
   uint8_t climberState;
 };
 
@@ -56,9 +61,9 @@ void updateNetworkClimberStatus(
     uint32_t responseAgeMs,
     const char* fault);
 void updateNetworkEncoderStatus(int64_t pulseCount, int64_t pulseSpeed);
-void updateNetworkGanziConnection(bool connected);
-void updateNetworkGanziDistance(float distanceCm, bool valid);
-void updateNetworkGanziErrorCode(uint8_t errorCode, bool valid);
+void updateNetworkGanziConnection(size_t index, bool connected);
+void updateNetworkGanziDistance(size_t index, float distanceCm, bool valid);
+void updateNetworkGanziErrorCode(size_t index, uint8_t errorCode, bool valid);
 NetworkStatusSnapshot getNetworkStatusSnapshot();
 
 #endif

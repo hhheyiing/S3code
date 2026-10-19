@@ -94,29 +94,32 @@ void updateNetworkEncoderStatus(int64_t pulseCount, int64_t pulseSpeed) {
   portEXIT_CRITICAL(&statusMux);
 }
 
-void updateNetworkGanziConnection(bool connected) {
+void updateNetworkGanziConnection(size_t index, bool connected) {
+  if (index >= GANZI_COUNT) return;
   portENTER_CRITICAL(&statusMux);
-  statusSnapshot.ganziConnected = connected;
+  statusSnapshot.ganzi[index].connected = connected;
   if (!connected) {
-    statusSnapshot.ganziDistance = 0.0f;
-    statusSnapshot.ganziDistanceValid = false;
-    statusSnapshot.ganziErrorCode = 0;
-    statusSnapshot.ganziErrorCodeValid = false;
+    statusSnapshot.ganzi[index].distance = 0.0f;
+    statusSnapshot.ganzi[index].distanceValid = false;
+    statusSnapshot.ganzi[index].errorCode = 0;
+    statusSnapshot.ganzi[index].errorCodeValid = false;
   }
   portEXIT_CRITICAL(&statusMux);
 }
 
-void updateNetworkGanziDistance(float distanceCm, bool valid) {
+void updateNetworkGanziDistance(size_t index, float distanceCm, bool valid) {
+  if (index >= GANZI_COUNT) return;
   portENTER_CRITICAL(&statusMux);
-  statusSnapshot.ganziDistance = distanceCm;
-  statusSnapshot.ganziDistanceValid = valid;
+  statusSnapshot.ganzi[index].distance = distanceCm;
+  statusSnapshot.ganzi[index].distanceValid = valid;
   portEXIT_CRITICAL(&statusMux);
 }
 
-void updateNetworkGanziErrorCode(uint8_t errorCode, bool valid) {
+void updateNetworkGanziErrorCode(size_t index, uint8_t errorCode, bool valid) {
+  if (index >= GANZI_COUNT) return;
   portENTER_CRITICAL(&statusMux);
-  statusSnapshot.ganziErrorCode = errorCode;
-  statusSnapshot.ganziErrorCodeValid = valid;
+  statusSnapshot.ganzi[index].errorCode = errorCode;
+  statusSnapshot.ganzi[index].errorCodeValid = valid;
   portEXIT_CRITICAL(&statusMux);
 }
 

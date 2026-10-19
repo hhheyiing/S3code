@@ -32,7 +32,7 @@
 #error "Select exactly one device profile"
 #endif
 
-extern const int sensor_Id;
+
 extern const char* ssid;
 extern const char* password;
 

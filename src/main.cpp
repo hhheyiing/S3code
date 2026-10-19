@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <device_config.h>
 #include <WiFi.h>
 #include <climber.h>
 #include <encoder.h>
@@ -27,6 +28,7 @@ TaskHandle_t climberReadTaskHandle = nullptr;
 TaskHandle_t ganzi485TaskHandle = nullptr;
 TaskHandle_t encoderTaskHandle = nullptr;
 bool ganzi485Ready = false;
+bool provisioned = false;
 
 void setupWatchdog() {
   esp_task_wdt_init(5, true);
@@ -184,6 +186,12 @@ void setup() {
   setupWatchdog();
   vTaskPrioritySet(nullptr, MAIN_TASK_PRIORITY);
 
+  DEBUG_SERIAL.begin(DEBUG_BAUD_RATE);
+  provisioned = deviceConfigBegin();
+  if (!provisioned) {
+    DEBUG_SERIAL.println("[Config] USB provisioning required; networking and actuators disabled");
+    return;
+  }
   TCP_setup();
   DEBUG_SERIAL.printf(
       "[Memory] flash=%u psram=%u free_psram=%u\n",
@@ -232,6 +240,12 @@ void setup() {
 }
 
 void loop() {
+  deviceConfigLoop();
+  if (!provisioned) {
+    esp_task_wdt_reset();
+    vTaskDelay(pdMS_TO_TICKS(1));
+    return;
+  }
   processQueuedNetworkCommands();
   checkTimeouts();
   updateActuatorNetworkStatus();

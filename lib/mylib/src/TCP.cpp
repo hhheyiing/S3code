@@ -1,3 +1,4 @@
+#include <device_config.h>
 #include <TCP.h>
 #include <relay.h>
 #include <encoder.h>
@@ -52,21 +53,18 @@ bool tcpWasConnected = false;
 // 根据编译宏选择不同的设备身份与服务器配置
 // LEFT / RIGHT 用于区分左右两侧设备，text 用于本地调试
 #if defined(DEVICE_PROFILE_LEFT)
-const int sensor_Id = 2;
 IPAddress serverIP(192, 168, 4, 1);
 const char* ssid = "NanoAP120";
 const char* password = "qazwsxedc";
 #endif
 
 #if defined(DEVICE_PROFILE_TEXT)
-const int sensor_Id = 1;
 IPAddress serverIP(192, 168, 2, 48);
 const char* ssid = "CASOASIS";
 const char* password = "qazwsxedc";
 #endif
 
 #if defined(DEVICE_PROFILE_RIGHT)
-const int sensor_Id = 1;
 IPAddress serverIP(192, 168, 4, 1);
 const char* ssid = "NanoAP120";
 const char* password = "qazwsxedc";
@@ -179,7 +177,7 @@ void readNetworkCommands(
 
 void sendPCBClimberRegistration(Client& networkClient) {
   String connectMsg = "{\"type\":\"pcb_climber\", \"cmd\":{\"action\":\"setType\",\"id\":";
-  connectMsg += sensor_Id;
+  connectMsg += deviceId();
   connectMsg += "}}\n";
   networkClient.print(connectMsg);
   networkClient.flush();
@@ -306,7 +304,7 @@ void loop_TCP()
 void sendHeartbeat() {
   if (currentClient && currentClient.connected() && (millis() - lastHeartbeat_wifi > HEARTBEAT_INTERVAL)) {
     String heartbeatMsg = "{\"action\":\"heartbeat\",\"sensor_id\":";
-    heartbeatMsg += sensor_Id;
+    heartbeatMsg += deviceId();
     heartbeatMsg += "}\n";
     currentClient.print(heartbeatMsg);
     currentClient.flush();
@@ -347,7 +345,7 @@ void sendPCBClimberStatus(Client& networkClient, unsigned long& lastHeartbeat) {
     
     // 组装 JSON 状态包
     String statusMsg = "{\"type\":\"pcb_climber\", \"cmd\":{\"action\":\"pcb_status\", \"id\":";
-    statusMsg += sensor_Id;
+    statusMsg += deviceId();
     statusMsg += ", \"climber_status\":{\"connected\":";
     statusMsg += status.climberConnected ? "true" : "false";
     statusMsg += ",\"speed\":\"";
@@ -371,26 +369,34 @@ void sendPCBClimberStatus(Client& networkClient, unsigned long& lastHeartbeat) {
     statusMsg += "\",\"status_now\":\"";
     statusMsg += climberDir;
     statusMsg += "\"";
-    statusMsg += "}, \"ganzi_status\":{\"connected\":";
-    statusMsg += status.ganziConnected ? "true" : "false";
-    statusMsg += ",\"distance\":";
-    if (status.ganziConnected && status.ganziDistanceValid) {
-      statusMsg += String(status.ganziDistance, 1);
-    } else {
-      statusMsg += "null";
+    statusMsg += "}";
+    const char* ganziKeys[] = {"ganzi1_status", "ganzi2_status", "ganzi_status"};
+    for (size_t field = 0; field < 3; ++field) {
+      const auto& ganzi = status.ganzi[field == 0 ? 0 : 1];
+      statusMsg += ", \"";
+      statusMsg += ganziKeys[field];
+      statusMsg += "\":{\"connected\":";
+      statusMsg += ganzi.connected ? "true" : "false";
+      statusMsg += ",\"distance\":";
+      if (ganzi.connected && ganzi.distanceValid) {
+        statusMsg += String(ganzi.distance, 1);
+      } else {
+        statusMsg += "null";
+      }
+      statusMsg += ",\"error\":";
+      if (!ganzi.connected || !ganzi.errorCodeValid ||
+          ganzi.errorCode == 0) {
+        statusMsg += "null";
+      } else if (ganzi.errorCode == 1) {
+        statusMsg += "\"out_of_sync\"";
+      } else if (ganzi.errorCode == 2) {
+        statusMsg += "\"overcurrent\"";
+      } else {
+        statusMsg += "null";
+      }
+      statusMsg += "}";
     }
-    statusMsg += ",\"error\":";
-    if (!status.ganziConnected || !status.ganziErrorCodeValid ||
-        status.ganziErrorCode == 0) {
-      statusMsg += "null";
-    } else if (status.ganziErrorCode == 1) {
-      statusMsg += "\"out_of_sync\"";
-    } else if (status.ganziErrorCode == 2) {
-      statusMsg += "\"overcurrent\"";
-    } else {
-      statusMsg += "null";
-    }
-    statusMsg += "}, \"pulsecount\":";
+    statusMsg += ", \"pulsecount\":";
     statusMsg += status.pulseCount;
     statusMsg += ", \"pulsespeed\":";
     statusMsg += status.pulseSpeed;

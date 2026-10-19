@@ -203,7 +203,22 @@ void processJsonCommand(const char* jsonStr) {
     requestClimberCheck();
   }
 
-  if (doc["ganzi_distance"].is<int>()) {
-    sendMoveCommand(GANZI485_SERIAL, doc["ganzi_distance"].as<int>());
+  // Explicit per-actuator fields override legacy commands for that actuator.
+  // Even an invalid explicit value suppresses fallback to prevent unintended motion.
+  for (int ganziId = 1; ganziId <= 2; ++ganziId) {
+    const char* key = ganziId == 1 ? "ganzi1_distance" : "ganzi2_distance";
+    JsonVariantConst value = doc[key];
+    if (value.isUnbound()) {
+      const JsonVariantConst selector = doc["ganzi_id"];
+      const bool selected = selector.isUnbound()
+          ? ganziId == 2
+          : selector.is<int>() && selector.as<int>() == ganziId;
+      if (!selected) continue;
+      value = doc["ganzi_distance"];
+    }
+    if (value.is<int>()) {
+      sendMoveCommand(
+          ganziId == 1 ? GANZI1_SERIAL : GANZI2_SERIAL, value.as<int>());
+    }
   }
 }
