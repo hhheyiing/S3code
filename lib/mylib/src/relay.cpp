@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <climber.h>
+#include <device_config.h>
 #include <ganzi485.h>
 #include <network_queue.h>
 #include <serial_ports.h>
@@ -12,7 +13,6 @@ namespace {
 constexpr int CLIMBER_UP_PIN = 6;
 constexpr int CLIMBER_DOWN_PIN = 7;
 constexpr int LED_PIN = 48;
-constexpr uint32_t CONTROL_TIMEOUT_MS = 5000;
 
 uint32_t lastControlTimeMs = 0;
 bool relayActive = false;
@@ -125,12 +125,12 @@ bool relayIsActive() {
 }
 
 void checkTimeouts() {
-  if (relayActive && millis() - lastControlTimeMs >= CONTROL_TIMEOUT_MS) {
+  if (relayActive && millis() - lastControlTimeMs >= deviceClimberStopTimeoutMs()) {
     Climber_off();
   }
 
   if (serialMotionActive &&
-      millis() - lastControlTimeMs >= CONTROL_TIMEOUT_MS) {
+      millis() - lastControlTimeMs >= deviceClimberStopTimeoutMs()) {
     serialMotionActive = false;
     currentClimberState = STATE_STOPPED;
     updateNetworkClimberCommand(0, 0);

@@ -8,12 +8,16 @@ constexpr UBaseType_t NETWORK_COMMAND_QUEUE_LENGTH = 12;
 
 enum class NetworkSource : uint8_t {
   WIFI = 0,
-  W5500 = 1
+  W5500 = 1,
+  W5500_MANAGEMENT = 2,
+  WEB = 3
 };
 
 struct NetworkCommandMessage {
   NetworkSource source;
   uint32_t sequence;
+  uint32_t session;
+  uint32_t created;
   uint16_t length;
   char json[NETWORK_COMMAND_CAPACITY];
 };
@@ -46,7 +50,7 @@ struct NetworkStatusSnapshot {
 };
 
 bool networkQueueBegin();
-bool enqueueNetworkCommand(NetworkSource source, const char* json);
+bool enqueueNetworkCommand(NetworkSource source, const char* json, uint32_t session = 0);
 bool receiveNetworkCommand(NetworkCommandMessage& message, TickType_t waitTicks);
 void updateNetworkActuatorStatus(uint8_t climberState);
 void updateNetworkClimberCommand(int speed, int power);
@@ -65,5 +69,18 @@ void updateNetworkGanziConnection(size_t index, bool connected);
 void updateNetworkGanziDistance(size_t index, float distanceCm, bool valid);
 void updateNetworkGanziErrorCode(size_t index, uint8_t errorCode, bool valid);
 NetworkStatusSnapshot getNetworkStatusSnapshot();
+
+
+void registerWebSession(size_t slot, uint32_t session);
+void heartbeatWebSession(uint32_t session);
+void requestControlStop(uint8_t mask);
+uint8_t takeControlStops();
+bool acceptControlCommand(const NetworkCommandMessage& message, uint8_t mask);
+void setControlReady(bool ready);
+bool controlReady();
+struct NetworkLinkSnapshot { bool wifiTcp, ethernetLink, ethernetTcp, managementTcp; };
+void updateWifiLink(bool tcp);
+void updateEthernetLinks(bool link, bool tcp, bool management);
+NetworkLinkSnapshot getNetworkLinkSnapshot();
 
 #endif

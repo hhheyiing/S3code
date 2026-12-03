@@ -1,4 +1,5 @@
 #include <device_config.h>
+#include <provision_address.h>
 #include <SPI.h>
 #include <Ethernet.h>
 #include <esp_task_wdt.h>
@@ -92,7 +93,8 @@ void connectTcp(ServerConnection& server) {
   DEBUG_SERIAL.println(w_serverPort);
 
   server.client.setTimeout(20);
-  sendPCBClimberRegistration(server.client);
+  if (deviceIsConfigured()) sendPCBClimberRegistration(server.client);
+  else server.client.println(deviceManagementReport());
   server.lastHeartbeat = millis();
   server.state = W5500State::TCP_CONNECTED;
 }
@@ -109,6 +111,7 @@ void W5500_setup() {
 
   byte mac[6];
   deviceMac(mac);
+  servers[0].ip = deviceServerIP();
   Ethernet.begin(mac, deviceIP(), w_gateway, w_gateway, w_subnet);
   // Bound hardware retries and the blocking TCP connection attempt.
   Ethernet.setRetransmissionTimeout(100);
@@ -122,12 +125,23 @@ void W5500_setup() {
 }
 
 void W5500_loop() {
+  updateEthernetLinks(Ethernet.linkStatus() == LinkON,
+      servers[0].state == W5500State::TCP_CONNECTED,
+      servers[1].state == W5500State::TCP_CONNECTED);
+
+  if (!deviceIsConfigured()) {
+    if (!provisionAddressLoop()) {
+      if (servers[1].state != W5500State::WAIT_LINK) enterWaitLink(servers[1]);
+      return;
+    }
+  }
   const unsigned long now = millis();
   const bool linkIsUp = Ethernet.linkStatus() != LinkOFF;
 
   // Rotate service order; process established sockets before reconnecting.
   for (size_t offset = 0; offset < SERVER_COUNT; ++offset) {
     auto& server = servers[(firstServer + offset) % SERVER_COUNT];
+    if (!deviceIsConfigured() && &server == &servers[0]) continue;
     switch (server.state) {
       case W5500State::WAIT_LINK:
         if (linkIsUp) {
@@ -161,11 +175,15 @@ void W5500_loop() {
         } else {
           readNetworkCommands(
               server.client,
-              NetworkSource::W5500,
+              &server == &servers[1] ? NetworkSource::W5500_MANAGEMENT : NetworkSource::W5500,
               server.buffer,
               W5500_BUFFER_SIZE,
               server.bufferIndex);
-          sendPCBClimberStatus(server.client, server.lastHeartbeat);
+          if (deviceIsConfigured()) sendPCBClimberStatus(server.client, server.lastHeartbeat);
+          else if (millis()-server.lastHeartbeat >= HEARTBEAT_INTERVAL) {
+            server.client.println(deviceManagementReport());
+            server.lastHeartbeat=millis();
+          }
         }
         break;
     }

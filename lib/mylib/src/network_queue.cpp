@@ -1,10 +1,15 @@
 #include <network_queue.h>
 
 #include <string.h>
+#include <mutex>
+#include <control_policy.h>
 
 namespace {
 QueueHandle_t commandQueue = nullptr;
-uint32_t sourceSequences[2] = {0, 0};
+std::mutex commandMutex;
+ControlPolicy policy;
+bool ready = false;
+NetworkLinkSnapshot links = {};
 portMUX_TYPE statusMux = portMUX_INITIALIZER_UNLOCKED;
 NetworkStatusSnapshot statusSnapshot = {};
 }  // namespace
@@ -19,7 +24,8 @@ bool networkQueueBegin() {
   return commandQueue != nullptr;
 }
 
-bool enqueueNetworkCommand(NetworkSource source, const char* json) {
+bool enqueueNetworkCommand(NetworkSource source, const char* json, uint32_t session) {
+  std::lock_guard<std::mutex> lock(commandMutex);
   if (commandQueue == nullptr || json == nullptr) {
     return false;
   }
@@ -30,9 +36,10 @@ bool enqueueNetworkCommand(NetworkSource source, const char* json) {
   }
 
   NetworkCommandMessage message = {};
-  const size_t sourceIndex = static_cast<size_t>(source);
   message.source = source;
-  message.sequence = ++sourceSequences[sourceIndex];
+  message.sequence = ++policy.ticket;
+  message.session = session;
+  message.created = millis();
   message.length = static_cast<uint16_t>(length);
   memcpy(message.json, json, length);
   message.json[length] = '\0';
@@ -130,3 +137,32 @@ NetworkStatusSnapshot getNetworkStatusSnapshot() {
   portEXIT_CRITICAL(&statusMux);
   return result;
 }
+
+void registerWebSession(size_t slot, uint32_t session) {
+  std::lock_guard<std::mutex> lock(commandMutex);
+  if (slot >= 4) return;
+  const uint32_t old = policy.sessions[slot].id;
+  for (int i=0; i<3; ++i) if (old && policy.owners[i].session == old) policy.stop(1<<i);
+  policy.sessions[slot].id = session;
+  policy.sessions[slot].heartbeat = millis();
+}
+void heartbeatWebSession(uint32_t session) {
+  std::lock_guard<std::mutex> lock(commandMutex); policy.heartbeat(session, millis());
+}
+void requestControlStop(uint8_t mask) {
+  std::lock_guard<std::mutex> lock(commandMutex); policy.stop(mask);
+}
+uint8_t takeControlStops() {
+  std::lock_guard<std::mutex> lock(commandMutex); return policy.takeStops(millis());
+}
+bool acceptControlCommand(const NetworkCommandMessage& message, uint8_t mask) {
+  std::lock_guard<std::mutex> lock(commandMutex);
+  return policy.accept(message.sequence, mask, message.session, message.created, millis());
+}
+void setControlReady(bool value) { std::lock_guard<std::mutex> lock(commandMutex); ready=value; }
+bool controlReady() { std::lock_guard<std::mutex> lock(commandMutex); return ready; }
+void updateWifiLink(bool tcp) { std::lock_guard<std::mutex> lock(commandMutex); links.wifiTcp=tcp; }
+void updateEthernetLinks(bool link, bool tcp, bool management) {
+  std::lock_guard<std::mutex> lock(commandMutex); links.ethernetLink=link; links.ethernetTcp=tcp; links.managementTcp=management;
+}
+NetworkLinkSnapshot getNetworkLinkSnapshot() { std::lock_guard<std::mutex> lock(commandMutex); return links; }

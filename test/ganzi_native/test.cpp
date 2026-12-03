@@ -55,8 +55,8 @@ int main() {
   assert(!snapshots[0].connected && snapshots[1].connected);
   assert(!snapshots[0].distanceValid && snapshots[1].distance==35);
   sendMoveCommand(Serial0,20);
-  const uint8_t outside[] = {0xAA,7,1,'0','1','7','.','9',0xFF};
-  const uint8_t boundary[] = {0xAA,7,1,'0','1','8','.','0',0xFF};
+  const uint8_t outside[] = {0xAA,7,1,'0','1','6','.','9',0xFF};
+  const uint8_t boundary[] = {0xAA,7,1,'0','1','7','.','0',0xFF};
   controllers[0].handlePositionFrame(outside, sizeof(outside));
   assert(!controllers[0].targetReached);
   controllers[0].handlePositionFrame(boundary, sizeof(boundary));
@@ -68,8 +68,8 @@ int main() {
   assert(Serial0.packets.size()==n);
   sendMoveCommand(Serial0,25);
   assert(!controllers[0].targetReached);
-  const uint8_t upper[] = {0xAA,7,1,'0','2','7','.','0',0xFF};
+  const uint8_t upper[] = {0xAA,7,1,'0','2','8','.','0',0xFF};
   controllers[0].handlePositionFrame(upper, sizeof(upper));
   assert(controllers[0].targetReached);
-  std::cout << "PASS: UART pins, routing, frame isolation, independent targets, stop/reset, clamp, status, timeout isolation, 2cm tolerance and completion latch\n";
+  std::cout << "PASS: UART pins, routing, frame isolation, independent targets, stop/reset, clamp, status, timeout isolation, 3cm tolerance and completion latch\n";
 }

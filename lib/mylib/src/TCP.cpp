@@ -24,7 +24,7 @@
 
 // 1. 先定义常量 (Constants)
 const int serverPort = 8888;
-const unsigned long HEARTBEAT_INTERVAL = 100;
+const unsigned long HEARTBEAT_INTERVAL = 1000;
 
 // 2. 定义服务器 IP 地址 (Server IP Address)
 
@@ -36,9 +36,7 @@ WiFiClient currentClient;
 unsigned long lastHeartbeat_wifi = 0; // 建议初始化为 0
 unsigned long lastConnectTime_wifi = 0;
 const unsigned long RECONNECT_INTERVAL = 5000; // 5秒重连间隔
-unsigned long lastWiFiReconnectAttempt = 0; // 新增：记录上次WiFi重连尝试时间
 //const unsigned long RECONNECT_INTERVAL = 10000; // 5秒重连间隔
-const unsigned long WIFI_RECONNECT_INTERVAL = 6000; // WiFi重连间隔
 const int WIFI_TCP_CONNECT_TIMEOUT_MS = 300;
 const size_t WIFI_COMMAND_BUFFER_SIZE = 256;
 char wifiCommandBuffer[WIFI_COMMAND_BUFFER_SIZE];
@@ -52,24 +50,6 @@ bool tcpWasConnected = false;
 
 // 根据编译宏选择不同的设备身份与服务器配置
 // LEFT / RIGHT 用于区分左右两侧设备，text 用于本地调试
-#if defined(DEVICE_PROFILE_LEFT)
-IPAddress serverIP(192, 168, 4, 1);
-const char* ssid = "NanoAP120";
-const char* password = "qazwsxedc";
-#endif
-
-#if defined(DEVICE_PROFILE_TEXT)
-IPAddress serverIP(192, 168, 2, 48);
-const char* ssid = "CASOASIS";
-const char* password = "qazwsxedc";
-#endif
-
-#if defined(DEVICE_PROFILE_RIGHT)
-IPAddress serverIP(192, 168, 4, 1);
-const char* ssid = "NanoAP120";
-const char* password = "qazwsxedc";
-#endif
-
 static const char* wifiStatusName(wl_status_t status) {
   switch (status) {
     case WL_CONNECTED:
@@ -91,7 +71,7 @@ static const char* wifiStatusName(wl_status_t status) {
 
 static void logWifiConnected() {
   NET_PRINT("[WiFi] connected ssid=");
-  NET_PRINT(ssid);
+  NET_PRINT(deviceWifiSsid().c_str());
   NET_PRINT(" ip=");
   NET_PRINT(WiFi.localIP());
   NET_PRINT(" rssi=");
@@ -136,8 +116,18 @@ static void handleNetworkCommandLine(
   char* command = trimCommand(buffer);
 
   if (*command != '\0') {
-    if (enqueueNetworkCommand(source, command)) {
-      networkClient.println("{\"status\":\"ok\"}");
+    String configResponse;
+    if (handleDeviceConfigCommand(command, source == NetworkSource::W5500_MANAGEMENT, configResponse)) {
+      networkClient.println(configResponse);
+      resetNetworkCommandBuffer(buffer, bufferIndex);
+      return;
+    }
+    if (deviceRestartPending()) {
+      networkClient.println("{\"status\":\"error\",\"reason\":\"restart_pending\"}");
+    } else if (!deviceIsConfigured()) {
+      networkClient.println("{\"status\":\"error\",\"reason\":\"provisioning_only\"}");
+    } else if (enqueueNetworkCommand(source, command)) {
+      networkClient.println("{\"cmd\":{\"action\":\"status\",\"value\":\"ok\"}}");
     } else {
       networkClient.println("{\"status\":\"error\",\"reason\":\"queue_full\"}");
     }
@@ -178,16 +168,13 @@ void readNetworkCommands(
 void sendPCBClimberRegistration(Client& networkClient) {
   String connectMsg = "{\"type\":\"pcb_climber\", \"cmd\":{\"action\":\"setType\",\"id\":";
   connectMsg += deviceId();
-  connectMsg += "}}\n";
+  connectMsg += "}}\r\n";
   networkClient.print(connectMsg);
   networkClient.flush();
 }
 
 /**
- * @brief 初始化 WiFi STA 模式并连接 AP
- * 
- * 设置 ESP32 为 STA 模式，连接指定 SSID，最多等待 10 秒。
- * 连接成功后打印本地 IP，失败则报错。
+ * @brief 初始化 TCP 客户端；AP/STA 生命周期由 web_portal 管理。
  */
 void TCP_setup()
 {
@@ -196,21 +183,12 @@ void TCP_setup()
 #endif
   NET_PRINTLN("\n[BOOT] ESP32 STA + TCP client");
   NET_PRINT("[WiFi] begin ssid=");
-  NET_PRINTLN(ssid);
+  NET_PRINTLN(deviceWifiSsid().c_str());
   NET_PRINT("[TCP] server=");
-  NET_PRINT(serverIP);
+  NET_PRINT(deviceWifiServerIP());
   NET_PRINT(":");
   NET_PRINTLN(serverPort);
-  WiFi.persistent(false);
-  WiFi.setSleep(false);
-  
-  // 设置为 STA 模式
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  
-  // 只发起连接，不在 setup() 阻塞等待，避免网络异常拖住硬件初始化。
-  WiFi.begin(ssid, password);
-  lastWiFiReconnectAttempt = millis();
+  // AP/STA lifecycle is owned by web_portal.
   lastConnectTime_wifi = millis() - RECONNECT_INTERVAL;
 }
 
@@ -218,7 +196,7 @@ void TCP_setup()
  * @brief TCP 客户端主循环逻辑
  * 
  * 非阻塞式状态机处理：
- * 1. 若 WiFi 断开，按 WIFI_RECONNECT_INTERVAL 间隔尝试重连；
+ * 1. 若 WiFi 断开，等待 web_portal 重连；
  * 2. 若 TCP 未连接，按 RECONNECT_INTERVAL 间隔尝试连接服务器，成功后发送设备注册信息；
  * 3. 若 TCP 已连接，将服务器下发的完整 JSON 指令放入主任务消息队列；
  * 4. 周期性调用 sendPCBClimberStatus() 上报设备综合状态。
@@ -229,6 +207,7 @@ void loop_TCP()
 {
   unsigned long now = millis();
   wl_status_t wifiStatus = WiFi.status();
+  updateWifiLink(wifiStatus == WL_CONNECTED && currentClient.connected());
 
     // 步骤1：WiFi 断线检测与自动重连
     if (wifiStatus != WL_CONNECTED) {
@@ -236,12 +215,6 @@ void loop_TCP()
       logWifiDisconnected(wifiStatus);
       wifiWasConnected = false;
       tcpWasConnected = false;
-    }
-    if (now - lastWiFiReconnectAttempt >= WIFI_RECONNECT_INTERVAL) {
-      NET_PRINT("[WiFi] retry ssid=");
-      NET_PRINTLN(ssid);
-      WiFi.begin(ssid, password);
-      lastWiFiReconnectAttempt = now;
     }
     return; // 如果WiFi未连接，不处理TCP连接
   }
@@ -261,12 +234,12 @@ void loop_TCP()
     currentClient.stop(); 
     if (now - lastConnectTime_wifi >= RECONNECT_INTERVAL) {
       NET_PRINT("[TCP] connecting server=");
-      NET_PRINT(serverIP);
+      NET_PRINT(deviceWifiServerIP());
       NET_PRINT(":");
       NET_PRINTLN(serverPort);
-      if (currentClient.connect(serverIP, serverPort, WIFI_TCP_CONNECT_TIMEOUT_MS)) {
+      if (currentClient.connect(deviceWifiServerIP(), serverPort, WIFI_TCP_CONNECT_TIMEOUT_MS)) {
         NET_PRINT("[TCP] connected server=");
-        NET_PRINT(serverIP);
+        NET_PRINT(deviceWifiServerIP());
         NET_PRINT(":");
         NET_PRINTLN(serverPort);
         tcpWasConnected = true;
@@ -302,10 +275,10 @@ void loop_TCP()
  * @brief 发送简单心跳包（当前已弃用，被 sendPCBClimberStatus 取代）
  */
 void sendHeartbeat() {
-  if (currentClient && currentClient.connected() && (millis() - lastHeartbeat_wifi > HEARTBEAT_INTERVAL)) {
+  if (currentClient && currentClient.connected() && (millis() - lastHeartbeat_wifi >= HEARTBEAT_INTERVAL)) {
     String heartbeatMsg = "{\"action\":\"heartbeat\",\"sensor_id\":";
     heartbeatMsg += deviceId();
-    heartbeatMsg += "}\n";
+    heartbeatMsg += "}\r\n";
     currentClient.print(heartbeatMsg);
     currentClient.flush();
     lastHeartbeat_wifi = millis();
@@ -321,10 +294,10 @@ void sendHeartbeat() {
  * - 串口推杆连接状态、当前位置和错误信息
  * - 编码器累计脉冲数（pulsecount）与脉冲速度（pulsespeed）
  * 
- * 上报周期由 HEARTBEAT_INTERVAL（100ms）控制。
+ * 上报周期由 HEARTBEAT_INTERVAL（1000ms）控制。
  */
 void sendPCBClimberStatus(Client& networkClient, unsigned long& lastHeartbeat) {
-  if (networkClient && networkClient.connected() && (millis() - lastHeartbeat > HEARTBEAT_INTERVAL)) {
+  if (networkClient && networkClient.connected() && (millis() - lastHeartbeat >= HEARTBEAT_INTERVAL)) {
     const NetworkStatusSnapshot status = getNetworkStatusSnapshot();
 
     // 获取当前设备状态字符串
@@ -346,6 +319,11 @@ void sendPCBClimberStatus(Client& networkClient, unsigned long& lastHeartbeat) {
     // 组装 JSON 状态包
     String statusMsg = "{\"type\":\"pcb_climber\", \"cmd\":{\"action\":\"pcb_status\", \"id\":";
     statusMsg += deviceId();
+    statusMsg += ",\"ip\":\"";
+    statusMsg += deviceIP().toString();
+    statusMsg += "\",\"server_ip\":\"";
+    statusMsg += deviceServerIP().toString();
+    statusMsg += "\"";
     statusMsg += ", \"climber_status\":{\"connected\":";
     statusMsg += status.climberConnected ? "true" : "false";
     statusMsg += ",\"speed\":\"";
@@ -402,7 +380,7 @@ void sendPCBClimberStatus(Client& networkClient, unsigned long& lastHeartbeat) {
     statusMsg += status.pulseSpeed;
     statusMsg += "}}";  // 修改：将大括号移到正确的位置，使pulsecount和pulsespeed在cmd对象内
     
-    statusMsg += "\n";
+    statusMsg += "\r\n";
 
 
     networkClient.print(statusMsg);

@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#include <ArduinoJson.h>
+#include <control_command.h>
+#include <web_portal.h>
 #include <device_config.h>
 #include <WiFi.h>
 #include <climber.h>
@@ -31,28 +34,33 @@ bool ganzi485Ready = false;
 bool provisioned = false;
 
 void setupWatchdog() {
-  esp_task_wdt_init(5, true);
-  esp_task_wdt_add(nullptr);
+  ESP_ERROR_CHECK(esp_task_wdt_init(5, true));
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
 }
 
 void wifiNetworkTask(void* parameter) {
   (void)parameter;
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
   for (;;) {
     loop_TCP();
+    esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
 void w5500NetworkTask(void* parameter) {
   (void)parameter;
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
   for (;;) {
     W5500_loop();
+    esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
 void climberReadTask(void* parameter) {
   (void)parameter;
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
   for (;;) {
     loop_read();
     const ClimberStatus status = getClimberStatus();
@@ -66,23 +74,28 @@ void climberReadTask(void* parameter) {
         status.connected,
         status.responseAgeMs,
         status.fault);
+    esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
 void ganzi485Task(void* parameter) {
   (void)parameter;
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
   for (;;) {
     ganzi485_loop();
+    esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
 void encoderProcessingTask(void* parameter) {
   (void)parameter;
+  ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
   for (;;) {
     encoder_loop();
     updateNetworkEncoderStatus(printCount, printSpeed);
+    esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
@@ -158,12 +171,19 @@ bool startNetworkTasks() {
       &w5500TaskHandle,
       NETWORK_TASK_CORE);
   if (result != pdPASS) {
-    vTaskDelete(wifiTaskHandle);
-    wifiTaskHandle = nullptr;
+    // Keep the independently running WiFi task and its watchdog subscription.
     return false;
   }
 
   return true;
+}
+
+void stopSelectedActuators(uint8_t mask) {
+  if (mask & 1) { Climber_off(); stopClimberSerial(); }
+  if (ganzi485Ready) {
+    if (mask & 2) sendMoveCommand(GANZI1_SERIAL, -1);
+    if (mask & 4) sendMoveCommand(GANZI2_SERIAL, -1);
+  }
 }
 
 void processQueuedNetworkCommands() {
@@ -172,7 +192,11 @@ void processQueuedNetworkCommands() {
 
   while (processed < MAX_COMMANDS_PER_LOOP &&
          receiveNetworkCommand(message, 0)) {
-    processJsonCommand(message.json);
+    if (deviceRestartPending()) break;
+    stopSelectedActuators(takeControlStops());
+    JsonDocument command;
+    if (!deserializeJson(command, message.json) &&
+        acceptControlCommand(message, commandMotionMask(command))) processJsonCommand(message.json);
     ++processed;
   }
 }
@@ -188,8 +212,11 @@ void setup() {
 
   DEBUG_SERIAL.begin(DEBUG_BAUD_RATE);
   provisioned = deviceConfigBegin();
+  relay_setup();
+  if (!webPortalBegin()) DEBUG_SERIAL.println("[Web] startup failed");
   if (!provisioned) {
-    DEBUG_SERIAL.println("[Config] USB provisioning required; networking and actuators disabled");
+    W5500_setup();
+    DEBUG_SERIAL.println("[Config] ARP provisioning pool .200-.219; actuators disabled");
     return;
   }
   TCP_setup();
@@ -198,7 +225,6 @@ void setup() {
       ESP.getFlashChipSize(),
       ESP.getPsramSize(),
       ESP.getFreePsram());
-  relay_setup();
   climber_setup();
   W5500_setup();
   ganzi485Ready = ganzi485_setup();
@@ -207,7 +233,9 @@ void setup() {
   } else {
     DEBUG_SERIAL.println("[RTOS] ganzi485 setup failed");
   }
+  esp_task_wdt_reset();
   encoder_setup();
+  esp_task_wdt_reset();
 
   if (!networkQueueBegin()) {
     DEBUG_SERIAL.println("[RTOS] command queue creation failed");
@@ -229,23 +257,47 @@ void setup() {
   updateNetworkEncoderStatus(printCount, printSpeed);
 
   if (!startWorkerTasks()) {
-    DEBUG_SERIAL.println("[RTOS] worker task creation failed; using loop fallback");
+    DEBUG_SERIAL.println("[RTOS] worker task creation failed; restarting");
+    ESP.restart();
   }
 
   if (!startNetworkTasks()) {
     DEBUG_SERIAL.println("[RTOS] network task creation failed");
   }
 
+  setControlReady(true);
+
   // servo_setup() remains opt-in because it immediately triggers servo actions.
 }
 
 void loop() {
   deviceConfigLoop();
-  if (!provisioned) {
+  if (deviceRestartPending() || webOtaMaintenance()) {
+    static bool stopSent = false;
+    if (provisioned && !stopSent) {
+      Climber_off();
+      stopClimberSerial();
+      if (ganzi485Ready) {
+        sendMoveCommand(GANZI1_SERIAL, -1);
+        sendMoveCommand(GANZI2_SERIAL, -1);
+      }
+      stopSent = true;
+    }
+    if (webOtaMaintenance()) webOtaStopped();
+    // Configuration mode owns W5500 here; keep responses flowing before reboot.
+    if (!provisioned) W5500_loop();
+    if (deviceRestartDue()) ESP.restart();
     esp_task_wdt_reset();
     vTaskDelay(pdMS_TO_TICKS(1));
     return;
   }
+  if (!provisioned) {
+    W5500_loop();
+    esp_task_wdt_reset();
+    vTaskDelay(pdMS_TO_TICKS(1));
+    return;
+  }
+  stopSelectedActuators(takeControlStops());
   processQueuedNetworkCommands();
   checkTimeouts();
   updateActuatorNetworkStatus();

@@ -170,7 +170,7 @@ void loop() {
 **职责**：
 - 以 **STA 模式** 连接指定 WiFi，作为 **TCP 客户端** 连接固定 IP 的服务器。
 - 接收服务器下发的 JSON 指令并转发给 `processJsonCommand()` 处理。
-- 周期性（100 ms）上报设备综合状态（`pcb_status`）。
+- 周期性（1000 ms，即 1 秒）上报设备综合状态（`pcb_status`）。
 
 **关键配置宏**：
 
@@ -494,7 +494,7 @@ PWM_now=120 set=150 current=2.35 voltage=24.1
 
 ### 8.2 设备 → 上位机状态上报
 
-设备每 **100 ms** 向服务器发送一次状态 JSON（`sendPCBClimberStatus`）。
+设备每 **1000 ms（1 秒）** 向服务器发送一次状态 JSON（`sendPCBClimberStatus`），以 `\r\n` 结束。
 
 ```json
 {
@@ -629,9 +629,9 @@ pio device monitor --baud 115200
 
 5. **W5500 未启用**：`main.cpp` 中 `W5500_loop()` 被注释，`W5500_setup()` 虽被调用但备用通道未参与主循环调度。若需启用，取消注释并在 `loop()` 中合理分配执行时间，避免影响 TCP 状态上报实时性。
 
-6. **TCP 状态上报频率**：当前为 100 ms（`HEARTBEAT_INTERVAL = 100`）。在高频场景下注意网络带宽与 ESP32 WiFi 栈负载。
+6. **TCP 状态上报频率**：当前为 1000 ms，即 1 Hz（`HEARTBEAT_INTERVAL = 1000`），WiFi 和 W5500 共用此周期。
 
-7. **Climber 超时保护**：`relay.cpp` 中 `TIMEOUT_DURATION_Climber = 8000`（8 秒）。若爬绳机持续运行超过 8 秒，将自动断电并 `setspeed(0)`，防止电机过热或机械卡死。
+7. **Climber 超时保护**：默认 5 秒。网页可配置 1～300 秒；若继电器或串口运动指令在此时间内未刷新，固件会停止对应运动。
 
 ---
 

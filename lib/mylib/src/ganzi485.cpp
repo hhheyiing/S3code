@@ -14,7 +14,7 @@ constexpr size_t MAX_FRAME_SIZE = 16;
 constexpr unsigned long AUTO_QUERY_INTERVAL_MS = 300;
 constexpr unsigned long QUERY_RESPONSE_TIMEOUT_MS = 80;
 constexpr uint8_t MAX_CONSECUTIVE_POSITION_TIMEOUTS = 3;
-constexpr float POSITION_TOLERANCE_CM = 2.0f;
+constexpr float POSITION_TOLERANCE_CM = 3.0f;
 
 enum class AutoQueryState : uint8_t {
   IDLE,
